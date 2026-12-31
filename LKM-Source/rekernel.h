@@ -2,8 +2,12 @@
 #define REKERNEL_H
 
 /* Re:Kernel version, single source of truth (used in logs and the version query). */
+#ifdef CONFIG_ANDROID_BINDER_IPC_RUST
+#define REKERNEL_MAJOR_VERSION                "11.7-rust"
+#else
 #define REKERNEL_MAJOR_VERSION                "11.7"
 #define CLEAN_UP_ASYNC_BINDER
+#endif
 
 #define MIN_USERAPP_UID                 (10000)
 #define MAX_SYSTEM_UID                  (2000)

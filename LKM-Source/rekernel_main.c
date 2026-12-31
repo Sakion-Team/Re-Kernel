@@ -49,8 +49,8 @@ static int __init start_rekernel(void)
 
 #ifdef CLEAN_UP_ASYNC_BINDER
 unregister_netfilter_hook:
-#endif
 	unregister_netfilter();
+#endif
 unregister_signal_hook:
 	unregister_signal();
 unregister_binder_hook:
@@ -76,3 +76,4 @@ module_init(start_rekernel);
 module_exit(exit_rekernel);
 
 MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Re:Kernel frozen process event monitor");
