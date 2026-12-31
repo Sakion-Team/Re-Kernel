@@ -4,6 +4,12 @@
 
 #include "rk_common.bpf.h"
 
+#if defined(RK_RUST_BINDER_STOCK)
+
+#include "rk_binder_stock.bpf.h"
+
+#else
+
 struct rk_binder_transaction_data {
 	union {
 		__u32 handle;
@@ -214,5 +220,7 @@ int BPF_KPROBE(rk_binder_alloc_new_buf, struct binder_alloc *alloc, __u64 data_s
 	bpf_ringbuf_submit(e, 0);
 	return 0;
 }
+
+#endif /* RK_RUST_BINDER_STOCK */
 
 #endif

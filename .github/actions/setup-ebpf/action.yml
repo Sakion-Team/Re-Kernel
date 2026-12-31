@@ -1,0 +1,33 @@
+name: Set up eBPF build
+description: Check the arm64 build dependencies and install the Android NDK
+outputs:
+  ndk-path:
+    description: Android NDK installation directory
+    value: ${{ steps.ndk.outputs.ndk-path }}
+runs:
+  using: composite
+  steps:
+    - name: Check vendored dependencies
+      shell: bash
+      working-directory: eBPF-Source
+      run: |
+        missing=
+        for f in include/vmlinux.h include/bpf/bpf_helpers.h \
+                 lib/aarch64/libbpf.a lib/aarch64/libelf.a lib/aarch64/libzstd.a; do
+          [ -f "$f" ] || missing="$missing $f"
+        done
+        if [ -n "$missing" ]; then
+          echo "::error::Missing vendored files:$missing — commit them (see README)."
+          exit 1
+        fi
+        # The shared arm64 kprobes need the complete register layout.
+        if ! grep -q 'struct user_pt_regs {' include/vmlinux.h; then
+          echo "::error::Regenerate include/vmlinux.h from arm64 device BTF. A complete struct user_pt_regs is required."
+          exit 1
+        fi
+
+    - name: Set up Android NDK
+      id: ndk
+      uses: nttld/setup-ndk@v1
+      with:
+        ndk-version: r27c

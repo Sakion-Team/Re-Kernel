@@ -1,0 +1,46 @@
+name: Build eBPF (Rust Binder)
+
+on:
+  push:
+    paths: &build-paths
+      - 'eBPF-Source/**'
+      - '.github/actions/setup-ebpf/**'
+      - '.github/workflows/ebpf-rust-build.yml'
+  pull_request:
+    paths: *build-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Rust Binder aarch64 (Android NDK)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: eBPF-Source
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up eBPF build
+        id: ndk
+        uses: ./.github/actions/setup-ebpf
+
+      - name: Build for Android 18 Rust Binder
+        run: make stock ARCH=aarch64 API=35 NDK_PATH="${{ steps.ndk.outputs.ndk-path }}"
+
+      - name: Verify Rust Binder probe and architecture
+        run: |
+          file out/stock/rekernel.bpf.o | grep -F 'eBPF'
+          readelf -Ws out/stock/rekernel.bpf.o | grep -w rk_stock_transaction
+          file out/stock/rekerneld_aarch64 | grep -F 'ARM aarch64'
+
+      - name: Upload Rust Binder build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rekernel-ebpf-rust-aarch64
+          path: |
+            eBPF-Source/out/stock/rekernel.bpf.o
+            eBPF-Source/out/stock/rekerneld_aarch64
+          if-no-files-found: error

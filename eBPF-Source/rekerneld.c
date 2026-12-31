@@ -15,10 +15,13 @@
 
 #include "rekernel.h"
 #include "rk_format.h"
+#ifdef RK_RUST_BINDER_STOCK
+#include "rk_binder_report.h"
+#endif
 
 #define DEFAULT_BPF_OBJ "rekernel.bpf.o"
 #define MAX_CLIENTS     64
-#define MAX_EVENTS      (MAX_CLIENTS + 2)
+#define MAX_EVENTS      (MAX_CLIENTS + 3)
 #define PACKET_LINE_MAX (256 + INTERFACETOKEN_BUFF_SIZE)
 
 static volatile sig_atomic_t exiting;
@@ -159,6 +162,10 @@ int main(int argc, char **argv)
 	struct ring_buffer *rb = NULL;
 	int ep = -1, srv = -1, rb_fd, events_fd, rc = 1;
 	struct epoll_event ev;
+#ifdef RK_RUST_BINDER_STOCK
+	int report_fd = -1;
+	__u16 family = 0;
+#endif
 
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		client_fd[i] = -1;
@@ -174,15 +181,32 @@ int main(int argc, char **argv)
 		obj = NULL;
 		goto out;
 	}
+#ifdef RK_RUST_BINDER_STOCK
+	if (!bpf_object__find_program_by_name(obj, "rk_stock_transaction")) {
+		fprintf(stderr, "Use the stock Rust Binder BPF object with this daemon.\n");
+		goto out;
+	}
+	report_fd = rk_report_open(&family);
+	if (report_fd < 0) {
+		perror("Cannot subscribe to binder/report for frozen sync calls");
+		goto out;
+	}
+	fprintf(stderr, "Binder pressure estimates %s\n",
+		getenv("RK_BINDER_STATS") ? "enabled (sampled)" : "disabled");
+#endif
 	if (bpf_object__load(obj)) {
 		fprintf(stderr, "failed to load BPF object: %s\n", strerror(errno));
 		fprintf(stderr, "Re-run with REKERNELD_VERBOSE=1 for the full libbpf relocation/verifier log.\n");
 		goto out;
 	}
 	bpf_object__for_each_program(prog, obj) {
-		if (!bpf_program__attach(prog))
+		if (!bpf_program__attach(prog)) {
 			fprintf(stderr, "warning: failed to attach %s\n",
 				bpf_program__name(prog));
+#ifdef RK_RUST_BINDER_STOCK
+			goto out;
+#endif
+		}
 	}
 
 	net_uid_map_fd = bpf_object__find_map_fd_by_name(obj, "net_uid_map");
@@ -212,6 +236,13 @@ int main(int argc, char **argv)
 	epoll_ctl(ep, EPOLL_CTL_ADD, rb_fd, &ev);
 	ev.events = EPOLLIN; ev.data.fd = srv;
 	epoll_ctl(ep, EPOLL_CTL_ADD, srv, &ev);
+#ifdef RK_RUST_BINDER_STOCK
+	ev.events = EPOLLIN; ev.data.fd = report_fd;
+	if (epoll_ctl(ep, EPOLL_CTL_ADD, report_fd, &ev)) {
+		perror("Cannot watch binder/report");
+		goto out;
+	}
+#endif
 
 	fprintf(stderr, "Thank you for choosing Re:Kernel-eBPF!\n");
 	fprintf(stderr, "Created Re:Kernel server! Socket name: @%s\n", REKERNEL_SOCKET_NAME);
@@ -229,6 +260,22 @@ int main(int argc, char **argv)
 
 			if (fd == rb_fd) {
 				ring_buffer__consume(rb);
+#ifdef RK_RUST_BINDER_STOCK
+			} else if (fd == report_fd) {
+				__u32 buf[RK_NL_BUFSIZE / 4];
+				int len = rk_netlink_recv(fd, buf, MSG_DONTWAIT);
+				if (len < 0) {
+					if (errno != EINTR && errno != EAGAIN)
+						perror("binder/report receive error, events may be lost");
+					continue;
+				}
+				for (struct nlmsghdr *h = (void *)buf; NLMSG_OK(h, len);
+				     h = NLMSG_NEXT(h, len)) {
+					struct rk_event event;
+					if (rk_report_event(h, family, &event))
+						handle_event(NULL, &event, sizeof(event));
+				}
+#endif
 			} else if (fd == srv) {
 				int c;
 				while ((c = accept4(srv, NULL, NULL,
@@ -258,6 +305,10 @@ int main(int argc, char **argv)
 	}
 	rc = 0;
 out:
+#ifdef RK_RUST_BINDER_STOCK
+	if (report_fd >= 0)
+		close(report_fd);
+#endif
 	if (rb)
 		ring_buffer__free(rb);
 	if (srv >= 0)
